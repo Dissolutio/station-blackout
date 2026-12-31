@@ -61,6 +61,38 @@ test("settings have no axe-core accessibility violations", async ({ page }) => {
   await expectNoA11yViolations(page);
 });
 
+test("learn sounds exposes every cue accessibly", async ({ page }) => {
+  await openMenu(page);
+  await page.getByRole("button", { name: "Learn Sounds" }).click();
+  for (const name of ["Leak hiss", "Upgrade beacon", "Aim tick", "Footstep", "Collision", "Doorway", "Cardinal heading", "Klaxon", "Pip message", "Scan", "Success", "Hub ambience", "Hydroponics ambience", "Reactor ambience", "Bio-Lab ambience", "Comms ambience"]) {
+    const button = page.getByRole("button", { name, exact: true });
+    await expect(button).toBeVisible();
+    await expect(button).toHaveAttribute("aria-describedby", /sound-/);
+  }
+  await page.getByRole("button", { name: "Pip message" }).click();
+  await page.getByRole("button", { name: "Stop sample" }).click();
+  await expectNoA11yViolations(page);
+});
+
+test("developer tuning inputs update live and stay synchronized with JSON", async ({ page }) => {
+  await page.goto("/?dev=1");
+  await page.getByRole("button", { name: "Practice", exact: true }).click();
+  await page.getByText("Developer tools", { exact: true }).click();
+  const speed = page.getByRole("spinbutton", { name: "Move speed", exact: true });
+  const json = page.getByRole("textbox", { name: "Tuning JSON" });
+  await expect(speed).toHaveValue("3.5");
+  await speed.fill("4.25");
+  await expect.poll(async () => JSON.parse(await json.inputValue()).moveSpeed).toBe(4.25);
+  const tuning = JSON.parse(await json.inputValue());
+  tuning.moveSpeed = 5;
+  await json.fill(JSON.stringify(tuning));
+  await page.getByRole("button", { name: "Apply tuning" }).click();
+  await expect(speed).toHaveValue("5");
+  await page.getByRole("button", { name: "Reset tuning" }).click();
+  await expect(speed).toHaveValue("3.5");
+  await expectNoA11yViolations(page);
+});
+
 test("run result has no axe-core accessibility violations", async ({ page }) => {
   await openMenu(page);
   await page.getByRole("button", { name: "Start run", exact: true }).click();

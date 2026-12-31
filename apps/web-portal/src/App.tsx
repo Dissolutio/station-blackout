@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { getAudioScene, type GameEvent, type GameState } from "@station-blackout/shared";
-import { AudioEngine, type AudioScene } from "./audio";
+import { AudioEngine } from "./audio";
 import { useAnnouncements } from "./announcements";
 import { LocalSession, type GameSession } from "./session";
 import { loadSettings, saveSettings, type Settings } from "./settings";
 import { SettingsPanel } from "./SettingsPanel";
 import { DevTools } from "./DevTools";
 import { collisionPosition, resultMessage, shouldAnnounceEvent, startMessage } from "./presentation";
+import { LearnSounds, type SoundSample } from "./LearnSounds";
+import { playSoundSample } from "./soundSamples";
 
 type Screen = "menu" | "game" | "pause" | "settings" | "sounds" | "result";
 type Visual = { update(state: GameState): void; scan(): void; dispose(): void };
@@ -252,17 +254,11 @@ export default function App() {
     if (pressed) keys.current.add(key); else keys.current.delete(key);
     syncKeys();
   }
-  async function soundSample(kind: "leak" | "bump" | "klaxon" | "success") {
+  async function soundSample(kind: SoundSample) {
     await startAudio();
     const engine = audio.current;
-    if (!engine) return;
-    if (kind === "leak") {
-      const example: AudioScene = { listener: { position: [0, 0, 0], forward: [0, 0, -1] }, room: "hub", leaks: [{ id: "sample", apparentPosition: [0, 0, -3], pathDistance: 3, occluded: false, urgency: 0.5, sealProgress: 0 }] };
-      engine.update(example);
-    } else {
-      engine.update({ listener: { position: [0, 0, 0], forward: [0, 0, -1] }, room: "hub", leaks: [] });
-      engine.play(kind);
-    }
+    if (!engine || !settings.audio) return;
+    playSoundSample(engine, kind);
   }
   const heldButton = (key: string, label: string) => <button type="button"
     onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); hold(key, true); }}
@@ -282,7 +278,7 @@ export default function App() {
       {isDev && <details><summary>Developer tools</summary><label className="field">Run seed <input type="number" step="1" value={seed} onChange={(e) => setSeed(e.target.value)} /></label><label className="field">Time scale <input type="number" min=".25" max="8" step=".25" value={speed} onChange={(e) => setSpeed(Math.max(.25, Math.min(8, Number(e.target.value) || 1)))} /></label></details>}
     </section>}
     {screen === "settings" && <SettingsPanel settings={settings} onChange={setSettings} onBack={() => setScreen(settingsFrom)} />}
-    {screen === "sounds" && <section className="panel"><h2 tabIndex={-1} data-screen-heading>Learn Sounds</h2><p>Choose a sound to hear an example. The leak hisses and pulses faster as it becomes more urgent.</p><div className="actions"><button onClick={() => soundSample("leak")}>Leak hiss</button><button onClick={() => soundSample("bump")}>Collision</button><button onClick={() => soundSample("klaxon")}>Klaxon</button><button onClick={() => soundSample("success")}>Success</button><button className="secondary" onClick={mainMenu}>Back</button></div>{audioError && <p role="status">{audioError}</p>}</section>}
+    {screen === "sounds" && <LearnSounds onPlay={(sample) => { void soundSample(sample); }} onStop={() => audio.current?.stop()} onBack={mainMenu} error={audioError} />}
     {screen === "pause" && session && <section className="panel"><h2 tabIndex={-1} data-screen-heading>Paused</h2><div className="actions"><button onClick={resume}>Resume</button><button className="secondary" onClick={() => begin(session.practice, session.seed)}>Restart</button><button className="secondary" onClick={showSettings}>Settings</button><button className="secondary" onClick={() => downloadRun(session, exportView)}>Export run</button><button className="secondary" onClick={mainMenu}>Main menu</button></div></section>}
     {screen === "game" && session && snapshot && <section role="application" aria-label="Station controls" tabIndex={-1} data-screen-heading onKeyDown={keyDown} onKeyUp={keyUp} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) { keys.current.clear(); syncKeys(); } }}>
       <h2>{session.practice ? "Practice" : "Run in progress"}</h2>

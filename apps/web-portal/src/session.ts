@@ -36,7 +36,7 @@ export class LocalSession implements GameSession {
   private actions: { tick: number; input: PlayerInput }[] = [];
   private tuningChanges: { tick: number; tuning: GameTuning }[] = [];
   private speedChanges: { tick: number; speed: number }[] = [{ tick: 0, speed: 1 }];
-  private leakTimes: Record<string, { foundAt?: number; sealedAt?: number }> = {};
+  private leakTimes: Record<string, { foundAt?: number; sealedAt?: number; timeToFind?: number; timeToSeal?: number }> = {};
   private upgradeTimes: Record<string, number> = {};
 
   constructor(seed: number, practice = false) {
@@ -95,10 +95,12 @@ export class LocalSession implements GameSession {
       if (event.type === "leak-found") {
         const times = this.leakTimes[event.leakId] ?? {};
         times.foundAt ??= this.state.elapsed;
+        times.timeToFind ??= event.timeSinceOpen;
         this.leakTimes[event.leakId] = times;
       } else if (event.type === "leak-sealed") {
         const times = this.leakTimes[event.leakId] ?? {};
         times.sealedAt ??= this.state.elapsed;
+        times.timeToSeal ??= event.timeSinceOpen;
         this.leakTimes[event.leakId] = times;
       } else if (event.type === "upgrade-collected") {
         this.upgradeTimes[event.upgradeId] = this.state.elapsed;
@@ -133,7 +135,10 @@ export class LocalSession implements GameSession {
       result: this.ended ? "ended" : this.state.phase === "won" || this.state.phase === "lost" ? this.state.phase : "in-progress",
       actions: this.actions, tuningChanges: this.tuningChanges, speedChanges: this.speedChanges, stats: this.state.stats,
       upgrades: this.state.upgrades.map((upgrade) => ({ id: upgrade.id, kind: upgrade.kind, collected: upgrade.collected, collectedAt: this.upgradeTimes[upgrade.id] ?? null })),
-      leaks: this.state.leaks.map((leak) => ({ id: leak.id, spawnAt: leak.spawnAt, foundAt: this.leakTimes[leak.id]?.foundAt ?? null, sealedAt: this.leakTimes[leak.id]?.sealedAt ?? null, sealed: leak.sealed })),
+      leaks: this.state.leaks.map((leak) => ({
+        id: leak.id, spawnAt: leak.spawnAt, foundAt: this.leakTimes[leak.id]?.foundAt ?? null, sealedAt: this.leakTimes[leak.id]?.sealedAt ?? null,
+        timeToFind: this.leakTimes[leak.id]?.timeToFind ?? null, timeToSeal: this.leakTimes[leak.id]?.timeToSeal ?? null, sealed: leak.sealed,
+      })),
       finalState: this.state,
     }, null, 2);
   }

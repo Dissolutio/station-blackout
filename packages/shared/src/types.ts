@@ -101,6 +101,7 @@ export interface GameStats {
   readonly leaksSealed: number;
   readonly upgradesCollected: number;
   readonly scanTimes: readonly number[];
+  /** Seconds from each leak opening until its first discovery by any player. */
   readonly findTimes: readonly number[];
   readonly sealTimes: readonly number[];
   readonly startedAt: number;
@@ -311,6 +312,8 @@ export interface GameEventLeakFound {
   readonly tick: number;
   readonly playerId: string;
   readonly leakId: string;
+  /** Seconds since this leak opened, at discovery. */
+  readonly timeSinceOpen: number;
 }
 
 export interface GameEventLeakSealed {
@@ -319,6 +322,8 @@ export interface GameEventLeakSealed {
   readonly playerId: string;
   readonly leakId: string;
   readonly elapsed: number;
+  /** Seconds since this leak opened, at sealing. */
+  readonly timeSinceOpen: number;
 }
 
 export interface GameEventUpgradeCollected {

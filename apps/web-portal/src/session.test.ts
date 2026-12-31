@@ -38,4 +38,29 @@ describe("LocalSession", () => {
     expect(run.actions.filter((action) => action.input.scan)).toHaveLength(1);
     session.dispose();
   });
+
+  it("exports find and seal durations from opening separately from run timestamps", () => {
+    vi.useFakeTimers();
+    const session = new LocalSession(42, true);
+    const leak = session.state.leaks[0]!;
+    session.state = {
+      ...session.state,
+      elapsed: 100,
+      leaks: [{ ...leak, position: [0, 0, 3], room: "hub", active: true, activeElapsed: 10 }],
+    };
+    const readLeak = () => (JSON.parse(session.exportRun()) as { leaks: { foundAt: number | null; sealedAt: number | null; timeToFind: number | null; timeToSeal: number | null }[] }).leaks[0]!;
+    expect(readLeak()).toMatchObject({ foundAt: null, sealedAt: null, timeToFind: null, timeToSeal: null });
+    session.input({ holdInteract: true });
+    session.start();
+    vi.advanceTimersByTime(50);
+    expect(readLeak().foundAt).toBeCloseTo(100.05);
+    expect(readLeak().timeToFind).toBeCloseTo(10);
+    vi.advanceTimersByTime(3000);
+    const result = readLeak();
+    expect(result.sealedAt).toBeCloseTo(103);
+    expect(result.timeToSeal).not.toBeNull();
+    expect(result.timeToSeal!).toBeGreaterThan(result.timeToFind!);
+    expect(result.timeToSeal! - result.timeToFind!).toBeCloseTo(result.sealedAt! - result.foundAt!, 1);
+    session.dispose();
+  });
 });

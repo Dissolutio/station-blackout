@@ -1,6 +1,19 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getAudioScene, type GameState, type GameTuning } from "@station-blackout/shared";
 import type { GameSession } from "./session";
+
+function TuningField({ name, value, onChange }: { name: string; value: number; onChange: (value: number) => void }) {
+  const [draft, setDraft] = useState(String(value));
+  const editing = useRef(false);
+  useEffect(() => { if (!editing.current) setDraft(String(value)); }, [value]);
+  return <label className="field">{name.replace(/([A-Z])/g, " $1").toLowerCase().replace(/^./, (letter) => letter.toUpperCase())}
+    <input type="number" min="0" step="any" value={draft} onFocus={() => { editing.current = true; }} onBlur={() => { editing.current = false; setDraft(String(value)); }} onChange={(event) => {
+      const text = event.target.value;
+      setDraft(text);
+      if (text !== "" && Number.isFinite(Number(text)) && Number(text) >= 0) onChange(Number(text));
+    }} />
+  </label>;
+}
 
 export function DevTools({ session, state }: { session: GameSession; state: GameState }) {
   const [json, setJson] = useState(() => JSON.stringify(state.tuning, null, 2));
@@ -24,6 +37,14 @@ export function DevTools({ session, state }: { session: GameSession; state: Game
     <summary>Developer tools</summary>
     <div className="stack">
       <button type="button" onClick={() => session.skipPhase()}>Skip phase</button>
+      <fieldset className="settings-grid"><legend>Live tuning</legend>
+        {(Object.keys(state.tuning) as (keyof GameTuning)[]).map((name) =>
+          <TuningField key={name} name={name} value={state.tuning[name]} onChange={(value) => {
+            session.updateTuning({ [name]: value });
+            setJson(JSON.stringify(session.state.tuning, null, 2));
+          }} />
+        )}
+      </fieldset>
       <label className="field">Tuning JSON<textarea rows={10} value={json} onChange={(event) => setJson(event.target.value)} /></label>
       <div className="actions">
         <button type="button" onClick={apply}>Apply tuning</button>

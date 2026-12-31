@@ -91,6 +91,132 @@ describe("shared station simulation", () => {
     expect(state.phase).toBe("emergency");
   });
 
+  it("records the first scan discovery as time since opening, without duplicate interaction finds", () => {
+    const game = createGameState(5);
+    const leak = game.leaks[0]!;
+    const state: GameState = {
+      ...game,
+      phase: "emergency",
+      elapsed: 90,
+      emergencyElapsed: 30,
+      leaks: game.leaks.map((item, index) =>
+        index === 0
+          ? { ...item, room: "north-hall", position: [0, 0, -8], active: true, activeElapsed: 12.5 }
+          : { ...item, spawnAt: 999 },
+      ),
+      players: game.players.map((player) => ({
+        ...player,
+        position: [0, 0, -9],
+        room: "hydroponics",
+        heading: Math.PI,
+      })),
+    };
+
+    const found = step(state, { "player-1": { scan: true, holdInteract: true } }, 1 / 20);
+    expect(found.events.filter((event) => event.type === "leak-found")).toEqual([
+      expect.objectContaining({ playerId: "player-1", leakId: leak.id, timeSinceOpen: 12.5 }),
+    ]);
+    expect(found.state.stats.leaksFound).toBe(1);
+    expect(found.state.stats.findTimes).toEqual([12.5]);
+    expect(found.state.leaks[0]!.foundBy).toEqual(["player-1"]);
+    expect(found.state.leaks[0]!.sealProgress).toBeGreaterThan(0);
+
+    const repeated = step(found.state, { "player-1": { scan: true, holdInteract: true } }, 1 / 20);
+    expect(repeated.events.filter((event) => event.type === "leak-found")).toHaveLength(0);
+    expect(repeated.state.stats.leaksFound).toBe(1);
+    expect(repeated.state.stats.findTimes).toEqual([12.5]);
+  });
+
+  it("records a sound-guided seal interaction once, including across players and later scans", () => {
+    const game = createGameState(6, { playerCount: 2 });
+    const leak = game.leaks[0]!;
+    const state: GameState = {
+      ...game,
+      phase: "emergency",
+      elapsed: 100,
+      emergencyElapsed: 40,
+      leaks: game.leaks.map((item, index) =>
+        index === 0
+          ? { ...item, room: "north-hall", position: [0, 0, -8], active: true, activeElapsed: 7.25 }
+          : { ...item, spawnAt: 999 },
+      ),
+      players: game.players.map((player) => ({
+        ...player,
+        position: [0, 0, -9],
+        room: "hydroponics",
+        heading: Math.PI,
+      })),
+    };
+
+    const facingAway: GameState = {
+      ...state,
+      players: state.players.map((player) => ({ ...player, heading: 0 })),
+    };
+    const invalid = step(facingAway, { "player-1": { holdInteract: true } }, 1 / 20);
+    expect(invalid.events.some((event) => event.type === "leak-found")).toBe(false);
+    expect(invalid.state.stats.findTimes).toEqual([]);
+
+    const found = step(state, { "player-1": { holdInteract: true } }, 1 / 20);
+    expect(found.events.filter((event) => event.type === "leak-found")).toEqual([
+      expect.objectContaining({ playerId: "player-1", leakId: leak.id, timeSinceOpen: 7.25 }),
+    ]);
+    expect(found.state.stats.leaksFound).toBe(1);
+    expect(found.state.stats.findTimes).toEqual([7.25]);
+    expect(found.state.leaks[0]!.sealProgress).toBeGreaterThan(0);
+
+    const repeated = step(
+      found.state,
+      { "player-1": { scan: true }, "player-2": { scan: true, holdInteract: true } },
+      1 / 20,
+    );
+    expect(repeated.events.filter((event) => event.type === "leak-found")).toHaveLength(0);
+    expect(repeated.state.stats.leaksFound).toBe(1);
+    expect(repeated.state.stats.findTimes).toEqual([7.25]);
+    expect(repeated.state.leaks[0]!.foundBy).toEqual(["player-1", "player-2"]);
+
+    const sealed = step(repeated.state, { "player-1": { holdInteract: true } }, 3);
+    const sealEvent = sealed.events.find((event) => event.type === "leak-sealed");
+    expect(sealEvent?.type).toBe("leak-sealed");
+    if (sealEvent?.type === "leak-sealed") {
+      expect(sealEvent.timeSinceOpen).toBeCloseTo(10.2);
+      expect(sealEvent.timeSinceOpen).toBeLessThan(sealEvent.elapsed);
+    }
+  });
+
+  it("tracks practice leak time without integrity drain and stops it while paused", () => {
+    const game = createGameState(8, { mode: "practice" });
+    const leak = game.leaks[0]!;
+    let state: GameState = {
+      ...game,
+      leaks: [{ ...leak, room: "north-hall", position: [0, 0, -8] }],
+      players: game.players.map((player) => ({
+        ...player,
+        position: [0, 0, -9],
+        room: "hydroponics",
+        heading: Math.PI,
+      })),
+    };
+    state = step(state, {}, 4).state;
+    expect(state.leaks[0]!.activeElapsed).toBeCloseTo(4);
+    expect(state.integrity).toBe(game.integrity);
+    state = step(state, { "player-1": { pause: true } }, 1 / 20).state;
+    state = step(state, {}, 5).state;
+    expect(state.leaks[0]!.activeElapsed).toBeCloseTo(4);
+    state = step(state, { "player-1": { pause: true } }, 1 / 20).state;
+
+    const scanned = step(state, { "player-1": { scan: true } }, 1 / 20);
+    expect(scanned.state.stats.findTimes[0]).toBeCloseTo(4);
+    expect(scanned.events.find((event) => event.type === "leak-found")).toEqual(
+      expect.objectContaining({ timeSinceOpen: expect.closeTo(4) }),
+    );
+    const sealed = step(scanned.state, { "player-1": { holdInteract: true } }, 3);
+    expect(sealed.state.phase).toBe("won");
+    const event = sealed.events.find((item) => item.type === "leak-sealed");
+    expect(event?.type).toBe("leak-sealed");
+    if (event?.type === "leak-sealed") expect(event.timeSinceOpen).toBeCloseTo(7);
+    expect(sealed.state.integrity).toBe(game.integrity);
+  });
+
   it("scans only visible objects in the current room and scene emits leak routing", () => {
     let state = createGameState(23);
     const player = state.players[0]!;

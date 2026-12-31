@@ -27,7 +27,8 @@ mode offers an untimed single leak.
 The menu's **Learn Sounds** introduces the cues. Settings include individual
 audio levels, visual view, reduced motion, screen-reader announcements, spoken
 announcements, and optional strafing. Runs and their statistics can be exported
-as JSON.
+as JSON. Each leak includes `timeToFind` and `timeToSeal` in seconds since it
+opened (`null` if not yet found or sealed), alongside the run timestamps.
 
 ## Development
 
@@ -57,7 +58,7 @@ dependencies. See [the playtest guide](docs/PLAYTEST.md) and
 
 For developer tools, open the app with `?dev=1` in its URL. The menu exposes
 seed and time-scale controls; during a run, the tools offer phase skipping,
-tuning, and a debug map.
+live numeric tuning, JSON copy/paste and reset, and a debug map.
 
 ## Deployment
 

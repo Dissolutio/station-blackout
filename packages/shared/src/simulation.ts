@@ -235,6 +235,41 @@ function withPlayer(
   return players.map((player) => (player.id === id ? update(player) : player));
 }
 
+function recordLeakDiscovery(
+  state: GameState,
+  leakIds: ReadonlySet<string>,
+  playerId: string,
+  tick: number,
+  events: GameEvent[],
+): GameState {
+  const firstFindTimes: number[] = [];
+  const leaks = state.leaks.map((leak) => {
+    if (!leakIds.has(leak.id) || !leak.active || leak.sealed || leak.foundBy.includes(playerId)) {
+      return leak;
+    }
+    if (leak.foundBy.length === 0) {
+      firstFindTimes.push(leak.activeElapsed);
+      events.push({
+        type: "leak-found",
+        tick,
+        playerId,
+        leakId: leak.id,
+        timeSinceOpen: leak.activeElapsed,
+      });
+    }
+    return { ...leak, foundBy: [...leak.foundBy, playerId] };
+  });
+  return {
+    ...state,
+    leaks,
+    stats: {
+      ...state.stats,
+      leaksFound: state.stats.leaksFound + firstFindTimes.length,
+      findTimes: [...state.stats.findTimes, ...firstFindTimes],
+    },
+  };
+}
+
 function vectorToTarget(from: Vec3, to: Vec3): { x: number; z: number; distance: number } {
   const x = to[0] - from[0];
   const z = to[2] - from[2];
@@ -566,14 +601,9 @@ function applyPlayerInput(
     const result = scan(next, playerId);
     events.push({ type: "scan", tick: state.tick + 1, playerId, result });
     const seen = new Set(result.objects.filter((object) => object.kind === "leak").map((object) => object.id));
-    const leaks = next.leaks.map((leak) => {
-      if (!seen.has(leak.id) || leak.foundBy.includes(playerId)) return leak;
-      events.push({ type: "leak-found", tick: state.tick + 1, playerId, leakId: leak.id });
-      return { ...leak, foundBy: [...leak.foundBy, playerId] };
-    });
+    next = recordLeakDiscovery(next, seen, playerId, state.tick + 1, events);
     next = {
       ...next,
-      leaks,
       players: withPlayer(next.players, playerId, (current) => ({
         ...current,
         scanPulse: next.tuning.scanDuration,
@@ -582,23 +612,27 @@ function applyPlayerInput(
         ...next.stats,
         scans: next.stats.scans + 1,
         scanTimes: [...next.stats.scanTimes, next.elapsed],
-        leaksFound: next.stats.leaksFound + [...seen].filter((id) =>
-          !state.leaks.find((leak) => leak.id === id)?.foundBy.includes(playerId)).length,
-        findTimes: [...next.stats.findTimes, ...[...seen].filter((id) =>
-          !state.leaks.find((leak) => leak.id === id)?.foundBy.includes(playerId)).map(() => next.elapsed)],
       },
     };
   }
   if (input.holdInteract) {
     const target = chooseInteractionTarget(next, next.players.find((candidate) => candidate.id === playerId)!);
     if (target?.kind === "seal") {
+      next = recordLeakDiscovery(next, new Set([target.id]), playerId, state.tick + 1, events);
       const required = next.tuning.sealDuration *
         (next.players.find((candidate) => candidate.id === playerId)!.upgrades.includes("comms") ? 0.5 : 1);
       const leaks = next.leaks.map((leak) => {
         if (leak.id !== target.id || leak.sealed) return leak;
         const sealProgress = Math.min(required, leak.sealProgress + dt);
         if (sealProgress >= required - 1e-8) {
-          events.push({ type: "leak-sealed", tick: state.tick + 1, playerId, leakId: leak.id, elapsed: next.elapsed });
+          events.push({
+            type: "leak-sealed",
+            tick: state.tick + 1,
+            playerId,
+            leakId: leak.id,
+            elapsed: next.elapsed,
+            timeSinceOpen: leak.activeElapsed,
+          });
           return { ...leak, sealProgress: required, sealed: true, active: false };
         }
         return { ...leak, sealProgress };
@@ -788,6 +822,14 @@ function runTick(state: GameState, inputs: Readonly<Record<string, PlayerInput>>
       return next;
     }
   } else if (next.phase === "practice") {
+    next = {
+      ...next,
+      leaks: next.leaks.map((leak) =>
+        leak.active && !leak.sealed
+          ? { ...leak, activeElapsed: leak.activeElapsed + dt }
+          : leak,
+      ),
+    };
     const leak = next.leaks[0];
     if (leak?.sealed) {
       next = { ...next, phase: "won", stats: { ...next.stats, finishedAt: next.elapsed } };
