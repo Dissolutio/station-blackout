@@ -1,4 +1,4 @@
-import type { GameEvent, GameEventCollision, GameState, Vec3 } from "@station-blackout/shared";
+import { areaAt, type GameEvent, type GameEventCollision, type GameState, type Vec3 } from "@station-blackout/shared";
 
 export function shouldAnnounceEvent(state: GameState, event: GameEvent, playerId: string): boolean {
   return event.type !== "communication" || event.playerId !== "station"
@@ -24,4 +24,25 @@ export function collisionPosition(state: GameState, event: GameEventCollision): 
   const player = state.players.find((candidate) => candidate.id === event.playerId);
   if (!player) return undefined;
   return [player.position[0] - event.normal.x, player.position[1], player.position[2] - event.normal.z];
+}
+
+/** Label of the room or hall containing a position, such as "North Hall". */
+export function areaLabel(state: GameState, position: Vec3): string | undefined {
+  const id = areaAt(state.map, position);
+  return [...state.map.rooms, ...state.map.corridors].find((area) => area.id === id)?.label;
+}
+
+export function phaseMessage(state: GameState, phase: GameState["phase"]): string | undefined {
+  if (phase === "klaxon") return `Klaxon. Blackout in ${Math.round(state.tuning.klaxonDuration)} seconds.`;
+  if (phase === "emergency") return "Blackout. Find and seal the coolant leaks.";
+  return undefined; // The result screen announces wins and losses.
+}
+
+/** Messages that must interrupt whatever is being read. */
+export function isUrgentEvent(event: GameEvent): boolean {
+  return ["scan", "status", "phase-changed", "communicator-toggled", "win", "loss"].includes(event.type);
+}
+
+export function randomSeed(): number {
+  return 1 + Math.floor(Math.random() * 999_999);
 }

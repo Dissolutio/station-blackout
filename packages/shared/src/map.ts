@@ -48,7 +48,8 @@ export function createStationMap(): StationMap {
       {
         id: "hub-console",
         kind: "console",
-        bounds: rect(-1.25, 1.25, -1.25, 1.25),
+        // Kept in a corner so every doorway-to-doorway route through the Hub is clear.
+        bounds: rect(3, 5, -5, -3),
         blocksMovement: true,
         blocksSound: false,
       },
