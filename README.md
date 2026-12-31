@@ -22,7 +22,7 @@ mode offers an untimed single leak.
 | T | Status |
 | R | Repeat |
 | Escape | Pause |
-| Enter | Restart |
+| Enter | During a run: restart the same map. After a run: start a new map |
 
 The menu's **Learn Sounds** introduces the cues. Settings include individual
 audio levels, visual view, reduced motion, screen-reader announcements, spoken
@@ -57,15 +57,17 @@ dependencies. See [the playtest guide](docs/PLAYTEST.md) and
 [architecture decisions](docs/DECISIONS.md).
 
 For developer tools, open the app with `?dev=1` in its URL. The menu exposes
-seed and time-scale controls; during a run, the tools offer phase skipping,
+seed and time-scale controls (leave the seed blank for a new map each run); during a run, the tools offer phase skipping,
 live numeric tuning, JSON copy/paste and reset, and a debug map.
 
 ## Deployment
 
 GitHub Pages is built and deployed by the Pages workflow on pushes to the
 repository's default branch, or by manually running the workflow on that
-branch. Set the repository's Pages source to **GitHub Actions**. The production
-base path is `/station-blackout/`.
+branch. Set the repository's Pages source to **GitHub Actions**.
+
+For Netlify, import the repository; `netlify.toml` supplies the build settings.
+Builds use relative asset paths, so the same output works on either host.
 
 ## Later
 

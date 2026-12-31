@@ -391,3 +391,17 @@ describe("shared station simulation", () => {
     }
   });
 });
+
+describe("hub layout", () => {
+  it("lets the player walk straight from the start to the North bay", () => {
+    let state = createGameState(1);
+    const id = state.players[0]!.id;
+    for (let tick = 0; tick < 200; tick++) {
+      const result = step(state, { [id]: { move: 1 } }, 1 / 20);
+      state = result.state;
+      if (state.players[0]!.position[2] < -21) break;
+      expect(result.events.some((event) => event.type === "collision")).toBe(false);
+    }
+    expect(state.players[0]!.position[2]).toBeLessThan(-20);
+  });
+});

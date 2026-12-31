@@ -6,7 +6,7 @@ import { LocalSession, type GameSession } from "./session";
 import { loadSettings, saveSettings, type Settings } from "./settings";
 import { SettingsPanel } from "./SettingsPanel";
 import { DevTools } from "./DevTools";
-import { collisionPosition, resultMessage, shouldAnnounceEvent, startMessage } from "./presentation";
+import { areaLabel, collisionPosition, isUrgentEvent, phaseMessage, randomSeed, resultMessage, shouldAnnounceEvent, startMessage } from "./presentation";
 import { LearnSounds, type SoundSample } from "./LearnSounds";
 import { playSoundSample } from "./soundSamples";
 
@@ -22,14 +22,14 @@ function downloadRun(session: GameSession, view: "audio" | "sighted") {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function eventMessage(event: GameEvent): string | undefined {
+function eventMessage(state: GameState, event: GameEvent): string | undefined {
   switch (event.type) {
     case "scan": return `Scan: ${event.result.text}`;
     case "collision": return "Blocked by a wall or obstacle.";
     case "leak-found": return "Coolant leak found.";
     case "leak-sealed": return "Coolant leak sealed.";
     case "upgrade-collected": return `${event.upgrade} upgrade collected.`;
-    case "phase-changed": return `Phase: ${event.phase}.`;
+    case "phase-changed": return phaseMessage(state, event.phase);
     case "communication": case "status": case "communicator-toggled": return event.text;
     case "win": return "Station secured. You win.";
     case "loss": return "Station integrity lost.";
@@ -47,7 +47,7 @@ export default function App() {
   const [lastMessage, setLastMessage] = useState("");
   const [audioError, setAudioError] = useState("");
   const [visualError, setVisualError] = useState("");
-  const [seed, setSeed] = useState("1");
+  const [seed, setSeed] = useState("");
   const [speed, setSpeed] = useState(1);
   const audio = useRef<AudioEngine | null>(null);
   const visual = useRef<Visual | null>(null);
@@ -57,7 +57,7 @@ export default function App() {
   const announceRef = useRef<(text: string, assertive?: boolean) => void>(() => {});
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
-  const { announce, regions } = useAnnouncements(settings);
+  const { announce, silence, regions } = useAnnouncements(settings);
   announceRef.current = announce;
   const isDev = new URLSearchParams(window.location.search).get("dev") === "1";
   const exportView = settings.visual && !visualError ? "sighted" : "audio";
@@ -109,9 +109,10 @@ export default function App() {
       const player = state.players.find((candidate) => candidate.id === session.playerId);
       if (before && player) {
         if (state.tick % 8 === 0 && Math.hypot(player.position[0] - before.position[0], player.position[2] - before.position[2]) > 0.001) audio.current?.play("footstep", player.position);
-        if (player.room !== before.room) {
+        const area = areaLabel(state, player.position);
+        if (area && area !== areaLabel(previous, before.position)) {
           audio.current?.play("doorway", player.position);
-          const text = `Entering ${player.room}.`;
+          const text = `${area}.`;
           last.current = text;
           setLastMessage(text);
           setMessages((items) => [...items.slice(-99), text]);
@@ -120,8 +121,8 @@ export default function App() {
         const quarter = Math.PI / 2;
         if (player.heading !== before.heading && Math.abs(player.heading / quarter - Math.round(player.heading / quarter)) < 0.001) audio.current?.play("cardinal", player.position);
         const interaction = player.interaction;
-        if (interaction.kind && (interaction.kind !== before.interaction.kind || Math.floor(interaction.progress) > Math.floor(before.interaction.progress))) {
-          const text = `${interaction.kind === "seal" ? "Sealing leak" : "Collecting upgrade"}: ${interaction.progress.toFixed(1)} seconds.`;
+        if (interaction.kind && interaction.kind !== before.interaction.kind) {
+          const text = interaction.kind === "seal" ? "Sealing. Keep holding." : "Collecting. Keep holding.";
           last.current = text;
           setLastMessage(text);
           setMessages((items) => [...items.slice(-99), text]);
@@ -138,12 +139,13 @@ export default function App() {
           if (before?.moveBlocked || event.tick - lastCollisionTick < 10) continue;
           lastCollisionTick = event.tick;
         }
-        const text = event.type === "win" || event.type === "loss" ? resultMessage(state) : eventMessage(event);
+        const text = event.type === "win" || event.type === "loss" ? resultMessage(state) : eventMessage(state, event);
         if (text) {
           last.current = text;
           setLastMessage(text);
           setMessages((previous) => [...previous.slice(-99), text]);
-          announceRef.current(text, event.type === "win" || event.type === "loss");
+          // The directional bump already says this when sound is on.
+          if (event.type !== "collision" || !settingsRef.current.audio) announceRef.current(text, isUrgentEvent(event));
         }
         if (event.type === "scan") { visual.current?.scan(); audio.current?.play("scan"); }
         if (event.type === "collision") audio.current?.play("bump", collisionPosition(state, event));
@@ -172,9 +174,12 @@ export default function App() {
     return () => { cancelled = true; visual.current?.dispose(); visual.current = null; };
   }, [screen, settings.visual, settings.reducedMotion, session]);
 
-  function begin(practice: boolean, requestedSeed = Number(seed)) {
+  /** Without a developer seed or an explicit map to replay, every run gets a new map. */
+  function begin(practice: boolean, replaySeed?: number) {
     keys.current.clear();
-    const next = new LocalSession(Number.isFinite(requestedSeed) ? Math.trunc(requestedSeed) : 1, practice);
+    silence();
+    const chosen = replaySeed ?? (isDev && seed.trim() !== "" ? Number(seed) : NaN);
+    const next = new LocalSession(Number.isFinite(chosen) ? Math.trunc(chosen) : randomSeed(), practice);
     next.setSpeed(speed);
     setSession(next);
     setSnapshot(next.state);
@@ -193,7 +198,7 @@ export default function App() {
     session?.pause();
     audio.current?.stop();
     setScreen("pause");
-    announce("Paused.");
+    announce("Paused.", true);
   }
   function resume() {
     if (!session || session.finished) return;
@@ -206,6 +211,7 @@ export default function App() {
     keys.current.clear();
     session?.pause();
     audio.current?.stop();
+    silence();
     setScreen("menu");
   }
   function showSettings() {
@@ -230,11 +236,11 @@ export default function App() {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !session) return;
     const target = event.target as HTMLElement;
     if (target.closest("input, textarea, select, [contenteditable=true]")) return;
-    if (event.code === "Space" && target.closest("button")) return;
+    if (["Space", "Enter", "NumpadEnter"].includes(event.code) && target.closest("button, summary")) return;
     if (!event.repeat) void startAudio();
     const key = event.code;
     if (key === "Escape") { event.preventDefault(); pause(); return; }
-    if ((key === "Enter" || key === "NumpadEnter") && !target.closest("button")) { event.preventDefault(); begin(session.practice, session.seed); return; }
+    if (key === "Enter" || key === "NumpadEnter") { event.preventDefault(); begin(session.practice, session.seed); return; }
     if (["KeyW", "KeyA", "KeyS", "KeyD", "KeyE", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(key)) {
       event.preventDefault(); keys.current.add(key); syncKeys(); return;
     }
@@ -242,7 +248,7 @@ export default function App() {
     if (key === "Space") { event.preventDefault(); session.input({ scan: true }); }
     if (key === "KeyC") session.input({ communicate: true });
     if (key === "KeyT") session.input({ status: true });
-    if (key === "KeyR" && last.current) announce(last.current);
+    if (key === "KeyR" && last.current) announce(last.current, true);
   }
   function keyUp(event: ReactKeyboardEvent<HTMLElement>) {
     keys.current.delete(event.code);
@@ -266,7 +272,7 @@ export default function App() {
     onKeyUp={(e) => { if (["Space", "Enter", "NumpadEnter"].includes(e.code)) { e.preventDefault(); e.stopPropagation(); hold(key, false); } }}
   >{label}</button>;
 
-  return <main className="app">
+  return <main className={screen === "game" ? "app playing" : "app"}>
     <header><p className="eyebrow">A station in the dark</p><h1>Station Blackout</h1></header>
     {regions}
     {screen === "menu" && <section className="panel" aria-labelledby="menu-heading">
@@ -274,29 +280,36 @@ export default function App() {
       <p className="intro">Pilot your mouse-suit through the station. Listen for hissing coolant leaks and hold E to seal them before integrity fails.</p>
       <div className="actions"><button type="button" onClick={() => begin(false)}>Start run</button><button type="button" className="secondary" onClick={() => begin(true)}>Practice</button><button type="button" className="secondary" onClick={() => setScreen("sounds")}>Learn Sounds</button><button type="button" className="secondary" onClick={showSettings}>Settings</button></div>
       <p className="hint">Preparation lasts 45 seconds; collect upgrades by holding E. After the klaxon, locate and seal the leaks. Practice has one untimed leak.</p>
-      {isDev && <details><summary>Developer tools</summary><label className="field">Run seed <input type="number" step="1" value={seed} onChange={(e) => setSeed(e.target.value)} /></label><label className="field">Time scale <input type="number" min=".25" max="8" step=".25" value={speed} onChange={(e) => setSpeed(Math.max(.25, Math.min(8, Number(e.target.value) || 1)))} /></label></details>}
+      {isDev && <details><summary>Developer tools</summary><label className="field">Run seed (blank for a new map each run) <input type="number" step="1" value={seed} onChange={(e) => setSeed(e.target.value)} /></label><label className="field">Time scale <input type="number" min=".25" max="8" step=".25" value={speed} onChange={(e) => setSpeed(Math.max(.25, Math.min(8, Number(e.target.value) || 1)))} /></label></details>}
     </section>}
     {screen === "settings" && <SettingsPanel settings={settings} onChange={setSettings} onBack={() => setScreen(settingsFrom)} />}
     {screen === "sounds" && <LearnSounds onPlay={(sample) => { void soundSample(sample); }} onStop={() => audio.current?.stop()} onBack={mainMenu} error={audioError} />}
     {screen === "pause" && session && <section className="panel"><h2 tabIndex={-1} data-screen-heading>Paused</h2><div className="actions"><button onClick={resume}>Resume</button><button className="secondary" onClick={() => begin(session.practice, session.seed)}>Restart</button><button className="secondary" onClick={showSettings}>Settings</button><button className="secondary" onClick={() => downloadRun(session, exportView)}>Export run</button><button className="secondary" onClick={mainMenu}>Main menu</button></div></section>}
     {screen === "game" && session && snapshot && <section role="application" aria-label="Station controls" tabIndex={-1} data-screen-heading onKeyDown={keyDown} onKeyUp={keyUp} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) { keys.current.clear(); syncKeys(); } }}>
       <h2>{session.practice ? "Practice" : "Run in progress"}</h2>
-      <div className="panel"><h3>Station status</h3><div className="status"><p>Phase: {snapshot.phase}</p><p>Time: {Math.floor(snapshot.elapsed)} seconds</p><p>Integrity: {Math.max(0, Math.ceil(snapshot.integrity))}%</p><p>Room: {snapshot.players[0].room}</p><p>Communicator: {snapshot.players[0].communicatorMode}</p>{snapshot.players[0].interaction.kind && <p>Interaction: {snapshot.players[0].interaction.progress.toFixed(1)} seconds</p>}</div></div>
+      {settings.visual && <div ref={container} className="visual" aria-hidden="true" hidden={visualError !== ""} />}
+      {audioError && <p className="warning" role="status">{audioError}</p>}{visualError && <p className="warning" role="status">{visualError}</p>}
+      <p className={settings.visual && !visualError ? "latest" : "latest large"}>{lastMessage}</p>
+      <div className="panel status-bar"><div className="status"><p>Phase: {snapshot.phase}</p><p>Time: {Math.floor(snapshot.elapsed)} seconds</p><p>Integrity: {Math.max(0, Math.ceil(snapshot.integrity))}%</p><p>Room: {areaLabel(snapshot, snapshot.players[0].position)}</p><p>Communicator: {snapshot.players[0].communicatorMode}</p>{snapshot.players[0].interaction.kind && <p>Interaction: {snapshot.players[0].interaction.progress.toFixed(1)} seconds</p>}</div><button className="secondary" onClick={pause}>Pause</button></div>
       <div className="game-layout"><div className="panel stack">
-        <h3>Controls</h3><p className="hint">W/S move; A/D or left/right turn. Hold E to interact. Space scans; C toggles the communicator; T reports status; R repeats; Escape pauses; Enter restarts. Press and hold movement buttons.</p>
-        <div className="actions hold-controls">{heldButton("KeyW", "Move forward")}{heldButton("KeyS", "Move backward")}{heldButton("KeyA", settings.strafe ? "Strafe left" : "Turn left")}{heldButton("KeyD", settings.strafe ? "Strafe right" : "Turn right")}{heldButton("KeyE", "Hold to interact")}</div>
-        <div className="actions"><button onClick={() => { startAudio(); session.input({ scan: true }); }}>Scan</button><button onClick={() => { startAudio(); session.input({ communicate: true }); }}>Toggle communicator</button><button onClick={() => { startAudio(); session.input({ status: true }); }}>Status</button><button onClick={() => last.current && announce(last.current)}>Repeat</button><button className="secondary" onClick={pause}>Pause</button></div>
-        <div className="actions"><button className="secondary" onClick={() => begin(session.practice, session.seed)}>Restart</button><button className="secondary" onClick={showSettings}>Settings</button><button className="secondary" onClick={() => downloadRun(session, exportView)}>Export run</button><button className="secondary" onClick={() => { session.end(); setSnapshot(session.state); announce(resultMessage(session.state), true); setScreen("result"); }}>End run</button><button className="secondary" onClick={mainMenu}>Main menu</button></div>
+        <p className="hint">W/S move; A/D or left/right turn. Hold E to interact. Space scans; C toggles the communicator; T reports status; R repeats; Escape pauses; Enter restarts.</p>
+        <details open={settings.controlsOpen} onToggle={(event) => { const controlsOpen = event.currentTarget.open; setSettings((current) => current.controlsOpen === controlsOpen ? current : { ...current, controlsOpen }); }}>
+          <summary>On-screen buttons</summary>
+          <div className="stack"><p className="hint">Press and hold the movement and interact buttons.</p>
+            <div className="actions hold-controls">{heldButton("KeyW", "Move forward")}{heldButton("KeyS", "Move backward")}{heldButton("KeyA", settings.strafe ? "Strafe left" : "Turn left")}{heldButton("KeyD", settings.strafe ? "Strafe right" : "Turn right")}{heldButton("KeyE", "Hold to interact")}</div>
+            <div className="actions"><button onClick={() => { startAudio(); session.input({ scan: true }); }}>Scan</button><button onClick={() => { startAudio(); session.input({ communicate: true }); }}>Toggle communicator</button><button onClick={() => { startAudio(); session.input({ status: true }); }}>Status</button><button onClick={() => last.current && announce(last.current, true)}>Repeat</button></div>
+            <div className="actions"><button className="secondary" onClick={() => begin(session.practice, session.seed)}>Restart</button><button className="secondary" onClick={showSettings}>Settings</button><button className="secondary" onClick={() => downloadRun(session, exportView)}>Export run</button><button className="secondary" onClick={() => { session.end(); setSnapshot(session.state); announce(resultMessage(session.state), true); setScreen("result"); }}>End run</button><button className="secondary" onClick={mainMenu}>Main menu</button></div>
+          </div>
+        </details>
         {isDev && <DevTools session={session} state={snapshot} />}
-        {audioError && <p className="warning" role="status">{audioError}</p>}{settings.visual && <div ref={container} className="visual" aria-hidden="true" />}{visualError && <p className="warning" role="status">{visualError}</p>}
-      </div><section className="panel" aria-labelledby="log-heading"><h3 id="log-heading">Activity log</h3><div role="log" aria-live="off" aria-labelledby="log-heading"><ol className="log">{messages.map((message, index) => <li key={index}>{message}</li>)}</ol></div><p className="hint">Last announcement: {lastMessage}</p></section></div>
+      </div><section className="panel" aria-labelledby="log-heading"><h3 id="log-heading">Activity log</h3><div role="log" aria-live="off" aria-labelledby="log-heading"><ol className="log">{messages.map((message, index) => <li key={index}>{message}</li>)}</ol></div></section></div>
     </section>}
     {screen === "result" && session && snapshot && <section className="panel" onKeyDown={(event) => {
       const target = event.target as HTMLElement;
       if (!event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.code === "Enter" || event.code === "NumpadEnter") && !target.closest("button, a, input, select, textarea, [contenteditable=true]")) {
         event.preventDefault();
-        begin(session.practice, session.seed);
+        begin(session.practice);
       }
-    }}><h2 tabIndex={-1} data-screen-heading>Run complete</h2><p>{resultMessage(snapshot)}</p><h3>Statistics</h3><pre>{JSON.stringify(snapshot.stats, null, 2)}</pre><div className="actions"><button onClick={() => begin(session.practice, session.seed)}>Restart</button><button className="secondary" onClick={() => downloadRun(session, exportView)}>Export run</button><button className="secondary" onClick={mainMenu}>Main menu</button></div></section>}
+    }}><h2 tabIndex={-1} data-screen-heading>Run complete</h2><p>{resultMessage(snapshot)}</p><p className="hint">Press Enter for a new map.</p><h3>Statistics</h3><pre>{JSON.stringify(snapshot.stats, null, 2)}</pre><div className="actions"><button onClick={() => begin(session.practice)}>New run</button><button className="secondary" onClick={() => begin(session.practice, session.seed)}>Replay this map</button><button className="secondary" onClick={() => downloadRun(session, exportView)}>Export run</button><button className="secondary" onClick={mainMenu}>Main menu</button></div></section>}
   </main>;
 }

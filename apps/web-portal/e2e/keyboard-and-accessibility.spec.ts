@@ -27,7 +27,7 @@ test("keyboard-only play can start, scan, pause, and restart a run", async ({ pa
   const start = page.getByRole("button", { name: "Start run", exact: true });
   await pressEnterOn(page, start);
 
-  await expect(page.getByRole("button", { name: "Scan", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
   const activityLog = page.getByRole("log");
   const previousActivity = await activityLog.innerText();
   await page.keyboard.press("Space");
@@ -41,7 +41,6 @@ test("keyboard-only play can start, scan, pause, and restart a run", async ({ pa
   const restart = page.getByRole("button", { name: "Restart", exact: true });
   await pressEnterOn(page, restart);
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Scan", exact: true })).toBeVisible();
   await expect(page.getByRole("log")).not.toContainText(/scan:/i);
 });
 
@@ -96,6 +95,7 @@ test("developer tuning inputs update live and stay synchronized with JSON", asyn
 test("run result has no axe-core accessibility violations", async ({ page }) => {
   await openMenu(page);
   await page.getByRole("button", { name: "Start run", exact: true }).click();
+  await page.getByText("On-screen buttons", { exact: true }).click();
   await page.getByRole("button", { name: "End run", exact: true }).click();
 
   await expect(page.getByRole("heading", { name: "Run complete", exact: true })).toBeVisible();
@@ -133,4 +133,46 @@ test("physical key codes work independently of keyboard layout", async ({ page }
   await expect(game.getByText("Communicator: outside")).toBeVisible();
   await game.evaluate((element) => element.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, code: "Escape", key: "x" })));
   await expect(page.getByRole("heading", { name: "Paused" })).toBeFocused();
+});
+
+test("on-screen buttons start collapsed and open from the keyboard without restarting", async ({ page }) => {
+  await openMenu(page);
+  await page.getByRole("button", { name: "Start run", exact: true }).click();
+  const scan = page.getByRole("button", { name: "Scan", exact: true });
+  await expect(scan).toBeHidden();
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("log")).toContainText(/scan:/i);
+  await page.getByText("On-screen buttons", { exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(scan).toBeVisible();
+  await expect(page.getByRole("log")).toContainText(/scan:/i);
+});
+
+test("the sighted view fits on screen in a short, narrow window", async ({ page }) => {
+  await page.setViewportSize({ width: 620, height: 640 });
+  await page.addInitScript(() => localStorage.setItem("station-blackout-settings", JSON.stringify({ visual: true })));
+  await openMenu(page);
+  await page.getByRole("button", { name: "Start run", exact: true }).click();
+  await expect(page.locator(".visual")).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeInViewport({ ratio: 1 });
+});
+
+test("a new run gets a new map, and replay keeps it", async ({ page }) => {
+  await page.addInitScript(() => { let n = 0; Math.random = () => (n = (n + 0.37) % 1); });
+  await openMenu(page);
+  const exportedSeed = async () => {
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export run", exact: true }).click();
+    return (await download).suggestedFilename();
+  };
+  await page.getByRole("button", { name: "Start run", exact: true }).click();
+  await page.getByText("On-screen buttons", { exact: true }).click();
+  const seeds: string[] = [];
+  for (const next of ["Replay this map", "New run", ""]) {
+    await page.getByRole("button", { name: "End run", exact: true }).click();
+    seeds.push(await exportedSeed());
+    if (next) await page.getByRole("button", { name: next, exact: true }).click();
+  }
+  expect(seeds[1]).toBe(seeds[0]);
+  expect(seeds[2]).not.toBe(seeds[1]);
 });

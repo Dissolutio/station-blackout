@@ -7,6 +7,7 @@ export interface Settings {
   speechSynthesis: boolean;
   speechRate: number;
   strafe: boolean;
+  controlsOpen: boolean;
   leaks: number;
   ambience: number;
   movement: number;
@@ -22,6 +23,7 @@ export const defaultSettings: Settings = {
   speechSynthesis: false,
   speechRate: 1,
   strafe: false,
+  controlsOpen: false,
   leaks: 0.7,
   ambience: 0.7,
   movement: 0.7,
@@ -47,6 +49,7 @@ export function loadSettings(): Settings {
       speechSynthesis: typeof values.speechSynthesis === "boolean" ? values.speechSynthesis : defaultSettings.speechSynthesis,
       speechRate: typeof values.speechRate === "number" && Number.isFinite(values.speechRate) ? Math.max(0.5, Math.min(2, values.speechRate)) : defaultSettings.speechRate,
       strafe: typeof values.strafe === "boolean" ? values.strafe : defaultSettings.strafe,
+      controlsOpen: typeof values.controlsOpen === "boolean" ? values.controlsOpen : defaultSettings.controlsOpen,
       leaks: volume(values.leaks, defaultSettings.leaks),
       ambience: volume(values.ambience, defaultSettings.ambience),
       movement: volume(values.movement, defaultSettings.movement),
