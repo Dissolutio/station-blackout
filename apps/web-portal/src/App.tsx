@@ -148,7 +148,6 @@ export default function App() {
         if (event.type === "scan") { visual.current?.scan(); audio.current?.play("scan"); }
         if (event.type === "collision") audio.current?.play("bump", collisionPosition(state, event));
         if (event.type === "leak-sealed" || event.type === "upgrade-collected") audio.current?.play("success");
-        if (event.type === "phase-changed" && event.phase === "klaxon") audio.current?.play("klaxon");
       }
       if (state.phase === "won" || state.phase === "lost") setScreen("result");
     });

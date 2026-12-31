@@ -272,6 +272,19 @@ export interface InteractiveAudioSource {
   readonly progress: number;
 }
 
+export interface AmbienceAudioSource {
+  /** Stable area identifier, suitable for retaining a continuous audio voice. */
+  readonly id: string;
+  readonly area: StationAreaId;
+  /** Room timbre; halls use the timbre of their connecting bay. */
+  readonly room: RoomId;
+  readonly apparentPosition: Vec3;
+  readonly pathDistance: number;
+  readonly occluded: boolean;
+  /** Relative mix level before distance and communicator attenuation. */
+  readonly gain: number;
+}
+
 export interface AudioScene {
   readonly tick: number;
   readonly listener: Readonly<{
@@ -282,7 +295,10 @@ export interface AudioScene {
   }>;
   readonly leaks: readonly LeakAudioSource[];
   readonly interactives: readonly InteractiveAudioSource[];
+  readonly ambienceSources: readonly AmbienceAudioSource[];
   readonly room: RoomId;
+  readonly ambienceGain: number;
+  readonly klaxonActive: boolean;
   /** Nearest interactive source's signed relative angle and apparent position. */
   readonly aim?: Readonly<{ angleDegrees: number; position: Vec3 }>;
   readonly speechActive?: boolean;

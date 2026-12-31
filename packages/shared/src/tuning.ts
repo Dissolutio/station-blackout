@@ -134,6 +134,7 @@ export const AUDIO_TUNING = {
   successFrequencies: [660, 990],
   ambienceFrequencies: [60, 80, 100, 120, 140],
   ambienceLevel: 0.08,
+  adjacentAmbienceGain: 0.2,
   doorwayDuration: 0.18,
   cardinalDuration: 0.18,
   klaxonDuration: 2,

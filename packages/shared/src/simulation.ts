@@ -1,5 +1,6 @@
 import {
   areaAt,
+  corridorRoom,
   DEFAULT_MAP,
   distance2D,
   findRoute,
@@ -8,10 +9,11 @@ import {
   roomAt,
 } from "./map.js";
 import { scan } from "./scan.js";
-import { mergeTuning, TUNING } from "./tuning.js";
+import { AUDIO_TUNING, mergeTuning, TUNING } from "./tuning.js";
 import type {
   AudioScene,
   CreateGameOptions,
+  CorridorId,
   GameDebugControls,
   GameEvent,
   GamePhase,
@@ -295,6 +297,49 @@ function apparentAlongRoute(
   return firstDoorwayOnRoute(state, route, start, targetArea) ?? route[1] ?? target;
 }
 
+function ambienceRoom(area: StationAreaId): RoomId {
+  return area.endsWith("-hall") ? corridorRoom(area as CorridorId) : area as RoomId;
+}
+
+function getAmbienceSources(
+  state: GameState,
+  player: PlayerState,
+): AudioScene["ambienceSources"] {
+  const area = areaAt(state.map, player.position);
+  if (area === undefined) return [];
+  const sources: AudioScene["ambienceSources"][number][] = [{
+    id: `ambience-${area}`,
+    area,
+    room: ambienceRoom(area),
+    apparentPosition: player.position,
+    pathDistance: 0,
+    occluded: false,
+    gain: 1,
+  }];
+  for (const doorway of state.map.doorways) {
+    if (!doorway.connects.includes(area)) continue;
+    const adjacent = doorway.connects.find((connected) => connected !== area);
+    if (adjacent === undefined) continue;
+    const route = findRoute(
+      state.map,
+      player.position,
+      doorway.position,
+      state.tuning.playerRadius,
+    );
+    if (route === undefined) continue;
+    sources.push({
+      id: `ambience-${adjacent}`,
+      area: adjacent,
+      room: ambienceRoom(adjacent),
+      apparentPosition: doorway.position,
+      pathDistance: route.distance,
+      occluded: !hasLineOfSight(state.map, player.position, doorway.position),
+      gain: AUDIO_TUNING.adjacentAmbienceGain,
+    });
+  }
+  return sources;
+}
+
 export function getAudioScene(state: GameState, playerId: string): AudioScene {
   const player = state.players.find((candidate) => candidate.id === playerId);
   if (player === undefined) throw new Error(`Unknown player: ${playerId}`);
@@ -389,7 +434,12 @@ export function getAudioScene(state: GameState, playerId: string): AudioScene {
     },
     leaks,
     interactives,
+    ambienceSources: getAmbienceSources(state, player),
     room: player.room,
+    ambienceGain: areaAt(state.map, player.position)?.endsWith("-hall")
+      ? AUDIO_TUNING.wallGainFactor
+      : 1,
+    klaxonActive: state.phase === "klaxon",
     ...(aim === undefined ? {} : { aim }),
     speechActive: player.communicatorMode === "inside" && state.communicatorTimer > 0,
     speechIntelligible: player.communicatorMode === "inside",

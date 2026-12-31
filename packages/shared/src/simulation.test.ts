@@ -296,6 +296,54 @@ describe("shared station simulation", () => {
     expect(Number.isFinite(scene.aim?.angleDegrees)).toBe(true);
   });
 
+  it("provides local and adjoining ambience routed to doorways, including halls", () => {
+    const game = createGameState(19);
+    const original = JSON.stringify(game);
+    const hubScene = getAudioScene(game, "player-1");
+    expect(hubScene.ambienceSources[0]).toMatchObject({
+      id: "ambience-hub",
+      area: "hub",
+      room: "hub",
+      apparentPosition: game.players[0]!.position,
+      pathDistance: 0,
+      gain: 1,
+      occluded: false,
+    });
+    const north = hubScene.ambienceSources.find((source) => source.area === "north-hall");
+    expect(north).toMatchObject({
+      room: "hydroponics",
+      apparentPosition: [0, 0, -6],
+      gain: 0.2,
+    });
+    expect(north!.pathDistance).toBeGreaterThan(0);
+    expect(hubScene.ambienceSources.filter((source) => source.area.endsWith("-hall"))).toHaveLength(4);
+    expect(hubScene.ambienceGain).toBe(1);
+    expect(hubScene.klaxonActive).toBe(false);
+    expect(JSON.stringify(game)).toBe(original);
+
+    const hallway: GameState = {
+      ...game,
+      phase: "klaxon",
+      players: game.players.map((player) => ({
+        ...player,
+        position: [0, 0, -12],
+        room: "hydroponics",
+      })),
+    };
+    const hallScene = getAudioScene(hallway, "player-1");
+    expect(hallScene.ambienceSources.map((source) => source.area)).toEqual([
+      "north-hall", "hub", "hydroponics",
+    ]);
+    expect(hallScene.ambienceSources.find((source) => source.area === "hydroponics")).toMatchObject({
+      apparentPosition: [0, 0, -20],
+      pathDistance: 8,
+      gain: 0.2,
+    });
+    expect(hallScene.ambienceGain).toBeLessThan(1);
+    expect(hallScene.klaxonActive).toBe(true);
+    expect(hallScene.room).toBe("hydroponics");
+  });
+
   it("toggles the communicator tradeoff without changing outside-mode world audio", () => {
     let state = createGameState(29);
     const playerId = state.players[0]!.id;

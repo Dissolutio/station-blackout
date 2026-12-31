@@ -1,4 +1,4 @@
-import { AUDIO_TUNING as T } from "@station-blackout/shared";
+import { AUDIO_TUNING as T, TUNING as GAME_TUNING } from "@station-blackout/shared";
 
 /** Web Audio coordinates, in metres, as [x, y, z]. */
 export type AudioVector = readonly [number, number, number];
@@ -23,10 +23,22 @@ export interface AudioInteractive {
   occluded: boolean;
 }
 
+export interface AudioAmbienceSource {
+  id: string;
+  room: AudioRoom;
+  apparentPosition: AudioVector;
+  pathDistance: number;
+  occluded: boolean;
+  gain: number;
+}
+
 export interface AudioScene {
   listener: { position: AudioVector; forward: AudioVector; up?: AudioVector };
   leaks: readonly AudioLeak[];
   interactives?: readonly AudioInteractive[];
+  ambienceSources?: readonly AudioAmbienceSource[];
+  ambienceGain?: number;
+  klaxonActive?: boolean;
   room: AudioRoom;
   /** Signed angle to the selected interactive's apparent position, in degrees. */
   aim?: { angleDegrees: number; position: AudioVector };
@@ -77,10 +89,12 @@ export class AudioEngine {
   };
   private leaks = new Map<string, Voice>();
   private upgrades = new Map<string, Voice>();
+  private ambientSources = new Map<string, Voice>();
   private effects = new Map<Voice, {
     position: AudioVector; category: "movement" | "comms"; gain: number; world: boolean; pip: boolean;
   }>();
   private ambience?: { oscillator: OscillatorNode; gain: GainNode };
+  private warning?: Voice;
   private aimed = false;
   private running = false;
   private disposed = false;
@@ -152,13 +166,14 @@ export class AudioEngine {
         depth.gain.value = T.signalModDepth;
         lfo.connect(depth).connect(tone.frequency);
         voice.nodes.push(depth);
-        duration = T.klaxonDuration;
+        duration = GAME_TUNING.klaxonDuration;
         break;
       }
     }
     this.spatialize(voice, position, 0, false, gain * this.volumes[category] * (world ? this.worldMuffle() : 1));
     voice.envelope.gain.setValueAtTime(T.envelopeFloor, now);
     voice.envelope.gain.exponentialRampToValueAtTime(1, now + Math.min(T.attack, duration / 2));
+    if (sound === "klaxon") voice.envelope.gain.setValueAtTime(1, now + duration - T.attack);
     voice.envelope.gain.exponentialRampToValueAtTime(T.envelopeFloor, now + duration);
     this.scheduleEnd(voice, now + duration + T.endDelay);
   }
@@ -170,10 +185,14 @@ export class AudioEngine {
     const now = this.context?.currentTime ?? 0;
     for (const voice of this.leaks.values()) this.retire(voice, now);
     for (const voice of this.upgrades.values()) this.retire(voice, now);
+    for (const voice of this.ambientSources.values()) this.retire(voice, now);
     for (const voice of this.effects.keys()) this.retire(voice, now);
+    if (this.warning) this.retire(this.warning, now);
     this.leaks.clear();
     this.upgrades.clear();
+    this.ambientSources.clear();
     this.effects.clear();
+    this.warning = undefined;
     if (this.ambience) {
       this.ambience.oscillator.stop();
       this.ambience.oscillator.disconnect();
@@ -293,18 +312,62 @@ export class AudioEngine {
       this.spatialize(voice, effect.position, 0, false,
         effect.gain * this.volumes[effect.category] * (effect.world ? this.worldMuffle() : 1) * (audible ? 1 : 0));
     }
-    if (!this.ambience) {
-      const oscillator = context.createOscillator();
-      const gain = context.createGain();
-      gain.gain.value = 0;
-      oscillator.connect(gain).connect(this.output!);
-      oscillator.start();
-      this.ambience = { oscillator, gain };
-    }
     const roomIndex: Record<AudioRoom, number> = { hub: 0, hydroponics: 1, reactor: 2, "bio-lab": 3, comms: 4 };
-    smooth(this.ambience.oscillator.frequency, T.ambienceFrequencies[roomIndex[this.scene.room]], now);
     const legacySpeechDuck = this.scene.communicatorMode === undefined && this.scene.speechActive ? T.ambienceDuck : 1;
-    smooth(this.ambience.gain.gain, T.ambienceLevel * this.volumes.ambience * this.worldMuffle() * legacySpeechDuck, now);
+    const ambienceLevel = T.ambienceLevel * this.volumes.ambience * this.worldMuffle() * clamp(this.scene.ambienceGain) * legacySpeechDuck;
+    if (this.scene.ambienceSources !== undefined) {
+      if (this.ambience) {
+        this.ambience.oscillator.stop();
+        this.ambience.oscillator.disconnect();
+        this.ambience.gain.disconnect();
+        this.ambience = undefined;
+      }
+      const seenAmbience = new Set<string>();
+      for (const source of this.scene.ambienceSources) {
+        if (seenAmbience.has(source.id)) continue;
+        seenAmbience.add(source.id);
+        let voice = this.ambientSources.get(source.id);
+        if (!voice) {
+          voice = this.createVoice();
+          voice.pitch = this.tone(voice, T.ambienceFrequencies[roomIndex[source.room]] * 3, 1, "sawtooth");
+          this.ambientSources.set(source.id, voice);
+        }
+        smooth(voice.pitch!.frequency, T.ambienceFrequencies[roomIndex[source.room]] * 3, now);
+        this.spatialize(voice, source.apparentPosition, source.pathDistance, source.occluded, ambienceLevel * clamp(source.gain));
+      }
+      for (const [id, voice] of this.ambientSources) {
+        if (!seenAmbience.has(id)) { this.retire(voice, now); this.ambientSources.delete(id); }
+      }
+    } else {
+      for (const voice of this.ambientSources.values()) this.retire(voice, now);
+      this.ambientSources.clear();
+      if (!this.ambience) {
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        gain.gain.value = 0;
+        oscillator.type = "sawtooth";
+        oscillator.connect(gain).connect(this.output!);
+        oscillator.start();
+        this.ambience = { oscillator, gain };
+      }
+      smooth(this.ambience.oscillator.frequency, T.ambienceFrequencies[roomIndex[this.scene.room]] * 3, now);
+      smooth(this.ambience.gain.gain, ambienceLevel, now);
+    }
+    if (this.scene.klaxonActive) {
+      if (!this.warning) {
+        this.warning = this.createVoice();
+        const tone = this.tone(this.warning, T.alarmFrequency, T.signalLevel, "triangle");
+        const lfo = this.oscillator(this.warning, T.signalModRate);
+        const depth = context.createGain();
+        depth.gain.value = T.signalModDepth;
+        lfo.connect(depth).connect(tone.frequency);
+        this.warning.nodes.push(depth);
+      }
+      this.spatialize(this.warning, listener.position, 0, false, this.volumes.comms * this.worldMuffle());
+    } else if (this.warning) {
+      this.retire(this.warning, now);
+      this.warning = undefined;
+    }
     if (processAim) {
       const angle = this.scene.aim?.angleDegrees;
       if (angle === undefined || Math.abs(angle) > T.aimExitDegrees) this.aimed = false;
